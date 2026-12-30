@@ -6,7 +6,6 @@ LAPACK SVD through one callback per iteration; the TRF loop and derivatives run
 in C++. Callback failures propagate to the caller.
 """
 import ctypes
-import os
 from functools import lru_cache
 
 import numpy as np
@@ -90,28 +89,18 @@ def fit_gaussian(x, y, data, initial, bounds, method='2-point'):
 
 
 def aperture_grid(data, xc, yc, radii, inner, outer, *, center=False,
-                  ptol=99., sigma=3., max_iters=3):
-    """Optionally delegate interior sums while preserving native sky statistics."""
-    backend = os.environ.get("EXOTIC_APERTURE_BACKEND", "native")
-    kwargs = dict(center=center, ptol=ptol, sigma=sigma, max_iters=max_iters)
-    if backend == "native":
-        return _native_grid(data, xc, yc, radii, inner, outer, **kwargs)
-    from exotic_accel import apertures
+                  ptol=99., sigma=3., max_iters=3, prepared=None):
+    """Use frame sums when available. The native kernel retains sky and edge handling."""
+    from .interactive_accel import frame_sums
 
-    r = np.asarray(radii, dtype=float).reshape(-1)
-    if r.size and np.isfinite([xc, yc, *r]).all() and 0 < r.min() and r.max() <= 128:
-        margin = int(np.ceil(r.max())) + 1
-        x, y = round(xc), round(yc)
-        if margin <= x < data.shape[1]-margin and margin <= y < data.shape[0]-margin:
-            cut = data[y-margin:y+margin+1, x-margin:x+margin+1]
-            if np.isfinite(cut).all():
-                # NaN radii request only sky estimates from the native kernel.
-                _, sky = _native_grid(data, xc, yc, np.full_like(r, np.nan),
-                                      inner, outer, **kwargs)
-                xy = [[[xc-x+margin, yc-y+margin]]]
-                values, _ = apertures(cut[None], xy, r, backend=backend, center=center)
-                return np.column_stack((values[0, 0], values[0, 0, :, 1] > 0)), sky
-    return _native_grid(data, xc, yc, radii, inner, outer, **kwargs)
+    kwargs = dict(center=center, ptol=ptol, sigma=sigma, max_iters=max_iters)
+    if prepared is None:
+        prepared = frame_sums(data, {0: (xc, yc)}, radii, center).get(0)
+    if prepared is None:
+        return _native_grid(data, xc, yc, radii, inner, outer, **kwargs)
+    blank = np.full(np.size(radii), np.nan)
+    _, sky = _native_grid(data, xc, yc, blank, inner, outer, **kwargs)
+    return np.column_stack((prepared, prepared[:, 1] > 0)), sky
 
 
 def _native_grid(data, xc, yc, radii, inner, outer, *, center=False,

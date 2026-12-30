@@ -31419,7 +31419,7 @@ def apply_overexposure_masks_to_aperture_frame(aper_data, frame_index, target_ov
 
 def compute_star_aperture_grid(data, star_index, xc, yc, apertures, annuli, fast_mode=False, sigma_hint=np.nan,
                                aperture_correction_factors=None, noise_config=None, exposure_s=np.nan,
-                               airmass=np.nan, return_noise=False):
+                               airmass=np.nan, return_noise=False, prepared=None):
     if _PHOTOMETRY_BACKEND == 'python':
         return _compute_star_aperture_grid_python(data, star_index, xc, yc, apertures, annuli,
             fast_mode=fast_mode, sigma_hint=sigma_hint,
@@ -31448,7 +31448,7 @@ def compute_star_aperture_grid(data, star_index, xc, yc, apertures, annuli, fast
                     geometry = resolve_sky_annulus_geometry(r, width, psf_sigma=sigma_hint)
                     inner[i, j] = geometry['inner_radius']
                     outer[i, j] = geometry['inner_radius'] + geometry['annulus_width']
-        ap, sky = aperture_grid(data, xc, yc, radii, inner, outer, center=fast_mode,
+        ap, sky = aperture_grid(data, xc, yc, radii, inner, outer, center=fast_mode, prepared=prepared,
             sigma=SKY_BACKGROUND_SIGMA_CLIP, max_iters=SKY_BACKGROUND_SIGMA_CLIP_MAX_ITERS)
         for i, r in enumerate(radii):
             if not np.isfinite(r) or r <= 0:
@@ -31612,6 +31612,23 @@ def populate_aperture_data_for_frame(image_data, frame_index, psf_data, comp_sta
         )
         aperture_correction_factors = aperture_correction.get('correction_factors')
 
+    if comp_indices is None:
+        selected_comp_indices = range(comp_star_count)
+    else:
+        selected_comp_indices = sorted({
+            int(comp_idx)
+            for comp_idx in comp_indices
+            if 0 <= int(comp_idx) < int(comp_star_count)
+        })
+
+    prepared = {}
+    if _PHOTOMETRY_BACKEND == 'cpp':
+        from exotic.api.interactive_accel import frame_sums
+        stars = {i + 1: psf_data[f'comp{i + 1}'][frame_index, :2] for i in selected_comp_indices}
+        if include_target:
+            stars[0] = psf_data['target'][frame_index, :2]
+        prepared = frame_sums(image_data, stars, frame_apertures, fast_aperture_mask)
+
     if include_target:
         target_flux, target_bg, target_noise = compute_star_aperture_grid(
             image_data,
@@ -31626,22 +31643,13 @@ def populate_aperture_data_for_frame(image_data, frame_index, psf_data, comp_sta
             noise_config=noise_config,
             exposure_s=exposure_s,
             airmass=airmass,
-            return_noise=True,
+            return_noise=True, prepared=prepared.get(0),
         )
         aper_data['target'][frame_index] = target_flux
         aper_data['target_bg'][frame_index] = target_bg
         aper_data['target_unc'][frame_index] = target_noise['total']
         for component in NOISE_BUDGET_COMPONENT_KEYS:
             aper_data[f"target_noise_{component}"][frame_index] = target_noise[component]
-
-    if comp_indices is None:
-        selected_comp_indices = range(comp_star_count)
-    else:
-        selected_comp_indices = sorted({
-            int(comp_idx)
-            for comp_idx in comp_indices
-            if 0 <= int(comp_idx) < int(comp_star_count)
-        })
 
     for comp_idx in selected_comp_indices:
         ckey = f"comp{comp_idx + 1}"
@@ -31659,7 +31667,7 @@ def populate_aperture_data_for_frame(image_data, frame_index, psf_data, comp_sta
             noise_config=noise_config,
             exposure_s=exposure_s,
             airmass=airmass,
-            return_noise=True,
+            return_noise=True, prepared=prepared.get(comp_idx + 1),
         )
         aper_data[ckey][frame_index] = comp_flux
         aper_data[f"{ckey}_bg"][frame_index] = comp_bg
@@ -36884,6 +36892,11 @@ def parse_args():
                         default=None,
                         help="Use multiprocessing while evaluating candidate lightcurve fits. "
                              "Provide an integer number of processes to use.")
+    parser.add_argument('--aperture-backend', choices=('native', 'cpu', 'cuda', 'auto', 'ask'),
+                        help="Select aperture sums for complete reduction. Use ask for an interactive menu.")
+    parser.add_argument('--save-posterior', action='store_true',
+                        help="Save final weighted UltraNest samples in working_artifacts.")
+    parser.add_argument('--manual-filter-code', help="AAVSO code for manually entered limb darkening.")
     parser.add_argument('--ultranest-cpu-gate',
                         action=argparse.BooleanOptionalAction, default=None,
                         help="Wait for system CPU capacity before each UltraNest fit (default: on). "
@@ -36895,8 +36908,22 @@ def parse_args():
 
 
 def _main_impl():
-    # command line args
+    from exotic.api.interactive_accel import selection
+
     args = parse_args()
+    mode = getattr(args, 'aperture_backend', None)
+    if mode == 'ask':
+        mode = user_input("Aperture backend (native, cpu, cuda, auto): ", type_=str,
+                          values=['native', 'cpu', 'cuda', 'auto'])
+    with selection(mode) as state:
+        try:
+            return _run_reduction(args)
+        finally:
+            if state.cuda_stars or state.cpu_stars:
+                log_info(f"Aperture evaluations: CUDA={state.cuda_stars}, NumPy={state.cpu_stars}")
+
+
+def _run_reduction(args):
     if args.multiprocess_transformations is not None and args.multiprocess_transformations < 1:
         raise ValueError("--multiprocess-transformations requires an integer greater than 0.")
     if args.multiprocess_lightcurve_fits is not None and args.multiprocess_lightcurve_fits < 1:
@@ -37785,6 +37812,11 @@ def _main_impl():
                 exotic_infoDict,
                 non_interactive_run=args.non_interactive_run,
             )
+            manual_code = getattr(args, 'manual_filter_code', None)
+            if manual_code:
+                if exotic_infoDict.get('filter') or not re.fullmatch(r'[A-Za-z0-9_-]{1,12}', manual_code):
+                    raise ValueError("Supply a filter code only for unnamed custom passbands.")
+                exotic_infoDict['filter'] = manual_code
             log_info("Limb-darkening coefficients ready.")
             reduction_stage_timer.checkpoint("FITS validation, timestamp conversion, and limb darkening")
 
@@ -42456,6 +42488,10 @@ def _main_impl():
         if vsp_params and not quick_look_mode:
             AIDoutput_files = AIDOutputFiles(myfit, pDict, exotic_infoDict, auid, chart_id, vsp_params)
         output_files = OutputFiles(myfit, pDict, exotic_infoDict, durs)
+        if getattr(args, 'save_posterior', False) and not quick_look_mode:
+            from exotic.api.interactive_accel import save_posterior
+            count, ess = save_posterior(myfit, output_files.dir / "working_artifacts")
+            log_info(f"FinalPosterior.csv: samples={count}, effective sample size={ess:.1f}")
         error_txt = "\n\tPlease report this issue on the Exoplanet Watch Slack Channel in #data-reductions."
 
         try:

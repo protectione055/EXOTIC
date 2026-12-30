@@ -90,3 +90,32 @@ replace like-named files. The fit runs on CPU with either backend.
 For the optional CLI regression, set BATCH_CONFIGS to a directory with
 wasp.json and hat.json for the 84 and 142 frame series, set TEST_CUDA=1
 and run python -m pytest -q tests/test_batch_fits.py from the repository root.
+
+## Complete interactive reduction with posterior sampling
+
+From an installation of this fork and exotic-accel, run
+
+    exotic --aperture-backend ask --save-posterior
+
+Choose cuda, Complete Reduction, an initialization file, then FITS aperture
+photometry. You can also use the normal --reduce option with the file name
+and --aperture-backend cuda. Enable aperture photometry in the input file.
+The menu is opt-in. The default remains native unless EXOTIC_APERTURE_BACKEND
+is set. Explicit CLI selection overrides the environment for this invocation.
+The cpu and auto choices use the optional package. Auto can retry on NumPy.
+
+The standard reducer retains calibration, geometric alignment, PSF centroids,
+sky clipping, noise budgets, comparison selection, UltraNest and the AAVSO
+writer. It batches interior stellar cutouts for each frame on the selected
+aperture backend. Edges and invalid cutouts remain native. The log counts
+accelerator evaluations including aperture tuning, not unique stars or frames.
+PSF-only reductions cannot benefit from this option. GPU startup and data
+transfer can outweigh savings, particularly on small frames.
+
+For a complete transit fit, --save-posterior writes FinalPosterior.csv into
+working_artifacts with the sampled parameter names, log likelihood and
+normalized weights. Preserve these weights in posterior summaries. Quick Look
+does not perform this sampling. AAVSO output is generated locally. For an
+unnamed passband entered with manual limb darkening, --manual-filter-code
+accepts an explicit observer-supplied AAVSO filter code. Verify the passband,
+timestamp convention, calibration and fit quality before submitting data.
