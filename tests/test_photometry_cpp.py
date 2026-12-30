@@ -201,3 +201,19 @@ def test_sky_level_of_a_flat_frame_is_exact(monkeypatch, backend):
 ])
 def test_median_within_integer_bin(values, weights, expected):
     assert runtime.weighted_median_within_integer_bin(values, weights) == pytest.approx(expected)
+
+
+def test_interactive_psf_preserves_original_solver(monkeypatch):
+    """Marginal centroid fits can change frame masks with a different LAPACK driver."""
+    from scipy.linalg import svd
+
+    def check_solver(*args, decompose_matrix, method):
+        assert decompose_matrix is svd
+        assert method == '2-point'
+        return 'checked'
+
+    monkeypatch.setattr(photometry_cpp, 'fit_gaussian', check_solver)
+    monkeypatch.setattr(runtime, '_PHOTOMETRY_BACKEND', 'cpp')
+    assert runtime._fit_bounded_photometry_psf(
+        None, None, None, None, None, None, runtime.gaussian_psf, '2-point'
+    ) == 'checked'

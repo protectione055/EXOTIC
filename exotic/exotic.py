@@ -23050,7 +23050,9 @@ def _prepare_photometry_backend(psf_function=None):
 def _fit_bounded_photometry_psf(fcn, xv, yv, data, x0, bounds, psf_function, jac):
     if _PHOTOMETRY_BACKEND == 'cpp' and psf_function is gaussian_psf:
         from exotic.api.photometry_cpp import fit_gaussian
-        return fit_gaussian(xv, yv, data, x0, bounds, method=jac)
+        # Preserve the original full reducer LAPACK driver for marginal PSF fits.
+        from scipy.linalg import svd
+        return fit_gaussian(xv, yv, data, x0, bounds, method=jac, decompose_matrix=svd)
     return least_squares(fcn, x0=x0, bounds=bounds, jac=jac, method='trf')
 
 

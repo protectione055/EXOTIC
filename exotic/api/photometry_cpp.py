@@ -1,7 +1,7 @@
 """Native bounded Gaussian fitting and batched exact/center aperture kernels.
 
 Only small star cutouts are converted to native contiguous doubles. FITS images
-are neither copied in full nor reopened. The solver uses the NumPy
+are neither copied in full nor reopened. The standalone solver defaults to NumPy
 LAPACK SVD through one callback per iteration; the TRF loop and derivatives run
 in C++. Callback failures propagate to the caller.
 """
@@ -50,7 +50,7 @@ class OptimizeResult(dict):
     __setattr__ = dict.__setitem__
 
 
-def fit_gaussian(x, y, data, initial, bounds, method='2-point'):
+def fit_gaussian(x, y, data, initial, bounds, method='2-point', *, decompose_matrix=svd):
     x, y, data = _flat(x), _flat(y), _flat(data)
     initial, lo, hi = _flat(initial), _flat(bounds[0]), _flat(bounds[1])
     if initial.size != 7 or lo.size != 7 or hi.size != 7:
@@ -66,7 +66,7 @@ def fit_gaussian(x, y, data, initial, bounds, method='2-point'):
         try:
             a = np.ctypeslib.as_array(matrix, shape=(n * 7,)).reshape(n, 7)
             f = np.ctypeslib.as_array(residuals, shape=(n,))
-            u, singular, vt = svd(a, full_matrices=False)
+            u, singular, vt = decompose_matrix(a, full_matrices=False)
             np.ctypeslib.as_array(s, shape=(7,))[:] = singular
             np.ctypeslib.as_array(vectors, shape=(49,))[:] = vt.T.reshape(-1)
             np.ctypeslib.as_array(uf, shape=(7,))[:] = u.T.dot(f)

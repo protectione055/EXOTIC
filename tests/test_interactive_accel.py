@@ -51,3 +51,22 @@ def test_posterior(tmp_path):
     fit._get_triangle_plot_samples = lambda: (samples, np.ones(2), None)
     with pytest.raises(ValueError, match="Invalid posterior"):
         save_posterior(fit, tmp_path)
+
+
+def test_interactive_menu_scopes_backend(monkeypatch):
+    pytest.importorskip("exotic_accel")
+    pytest.importorskip("ultranest")
+    from exotic import exotic as runtime
+
+    monkeypatch.delenv("EXOTIC_APERTURE_BACKEND", raising=False)
+    monkeypatch.setattr(
+        runtime, "parse_args", lambda: SimpleNamespace(aperture_backend="ask")
+    )
+    monkeypatch.setattr(runtime, "user_input", lambda *a, **kw: "cpu")
+
+    def evaluate(*args):
+        return frame_sums(np.ones((40, 40)), {1: (20, 20)}, [3], False)
+
+    monkeypatch.setattr(runtime, "_run_reduction", evaluate)
+    assert runtime._main_impl()[1][0, 0] == pytest.approx(9 * np.pi)
+    assert not evaluate()
