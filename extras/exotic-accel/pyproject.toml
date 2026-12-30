@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "exotic-accel"
+version = "0.1.0"
+description = "Optional batch FITS and circular photometry backend for EXOTIC experiments"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "astropy>=6.1"]
+
+[project.optional-dependencies]
+cuda12 = ["cupy-cuda12x[ctk]>=14"]
+test = ["pytest>=8"]
+
+[tool.setuptools.package-data]
+exotic_accel = ["*.cu"]
+
+[tool.pytest.ini_options]
+python_files = ["check_*.py"]
+testpaths = ["tests"]
