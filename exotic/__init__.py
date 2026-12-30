@@ -94,10 +94,16 @@ def _load_runtime_callable(name):
 
 
 def main(*args, **kwargs):
+    if not args and not kwargs and sys.argv[1:2] == ["--batch-fits"]:
+        from .batch_fits import run_cli
+        return run_cli(sys.argv[2:])
     return _load_runtime_callable("main")(*args, **kwargs)
 
 
 def cli(*args, **kwargs):
+    if not args and not kwargs and sys.argv[1:2] == ["--batch-fits"]:
+        from .batch_fits import run_cli
+        return run_cli(sys.argv[2:])
     return _load_runtime_callable("cli")(*args, **kwargs)
 
 

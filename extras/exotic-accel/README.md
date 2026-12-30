@@ -1,6 +1,6 @@
 # Optional EXOTIC batch photometry
 
-This standalone experiment adds a NumPy reference backend and optional CUDA kernels for translation tracking and circular aperture integration. It does not modify EXOTIC defaults, packaging or its native ABI. It targets development revision cba23c3262239283e325aeecafbefbcba368dfe6.
+This optional package adds a NumPy reference backend and optional CUDA kernels for translation tracking and circular aperture integration. It does not modify EXOTIC defaults, packaging or its native ABI. It targets development revision cba23c3262239283e325aeecafbefbcba368dfe6.
 
 ## Install
 
@@ -51,4 +51,42 @@ EXOTIC_NATIVE=./native.so TEST_CUDA=1 python -m pytest -q tests/check_native.py
 
 Set OBS_ROOT to a local observation directory to run real GPU tests. The HAT-P-32 sample is available in [EXOTIC_sampledata](https://github.com/rzellem/EXOTIC_sampledata/tree/e48fda38ff0d245d961369528f1ab71cd643de22). Place it at hat/HatP32Dec202017 beneath OBS_ROOT and run `python -m pytest -q tests/check_real.py -k hat`. The optional WASP-10 test expects local data/images and data/darks, plus pipeline/ref.npz (ids, pos) and pipeline/science.npz (xy, flux) from an independent baseline. Observations and historical results are excluded from the repository. Tests never download data.
 
-Verified on WSL2, Python 3.12, Astropy 8.0.1 and CuPy 14.3.0. CPU and GPU centroids agreed on 84 WASP-10 and 142 HAT-P-32 frames. Maximum absolute flux differences were below 3e-11 ADU. HAT-P-32 exercises relative agreement and drift consistency, not independent validation of planet parameters. The adapter was checked against the compiled aperture ABI. Full EXOTIC application integration and its cross-platform CI remain separate work.
+Verified on WSL2, Python 3.12, Astropy 8.0.1 and CuPy 14.3.0. CPU and GPU centroids agreed on 84 WASP-10 and 142 HAT-P-32 frames. Maximum absolute flux differences were below 3e-11 ADU. HAT-P-32 exercises relative agreement and drift consistency, not independent validation of planet parameters. The adapter was checked against the compiled aperture ABI. Cross-platform CLI verification remains separate work.
+
+## EXOTIC command integration
+
+Install this branch of EXOTIC as well as the optional package above. A regular
+EXOTIC reduction uses the original aperture kernel by default. To switch the
+C++ photometry path's interior aperture sums, set EXOTIC_APERTURE_BACKEND to
+cpu, cuda or auto. Native sky, partial apertures, bad pixels and unsupported
+radii remain on the original path. Per-star transfers can be expensive.
+
+For bulk tracking and fitting, use the dedicated mode of the same console command.
+Adapt hat-example.json to the observation and run
+
+    exotic --batch-fits hat-example.json --backend auto --output results
+
+The example targets HatP32Dec202017 from EXOTIC_sampledata. It uses orbital
+seeds from inits.json and illustrative Claret coefficients for regression.
+Input paths are relative to the configuration. Supply site as east longitude
+and latitude in degrees plus height in metres, radec as ICRS degrees, radius
+in pixels, and stars as zero-based x,y pairs with target first. Use UTC ISO
+exposure starts (time_key defaults to UT-OBS, header_hdu to 0), EXPTIME in
+seconds and optionally a matched reduction.dark_path. Other reduction options
+pass through to reduce_fits. Check automatically chosen guides or supply
+reduction.guides in reference coordinates. Batch size trades memory for
+throughput. Set backend cuda to disallow CPU retry.
+
+The command sorts by mid-exposure BJD TDB, uses a fixed comparison sum,
+normalizes by the median and fits the native exposure-integrated Claret model
+in log flux with an intercept and linear airmass term. Period and epoch are in
+days (BJD TDB for the epoch), inc and omega in degrees. Only radius ratio and
+the nearby transit midpoint vary in the nonlinear search. Use a reliable seed
+and check coverage, contamination and residuals. There is no automatic
+outlier rejection, uncertainty estimation, interactive aperture selection or
+AAVSO export in this mode. Outputs curve.csv, photometry.npz and fit.json
+replace like-named files. The fit runs on CPU with either backend.
+
+For the optional CLI regression, set BATCH_CONFIGS to a directory with
+wasp.json and hat.json for the 84 and 142 frame series, set TEST_CUDA=1
+and run python -m pytest -q tests/test_batch_fits.py from the repository root.

@@ -1,16 +1,16 @@
 """Native bounded Gaussian fitting and batched exact/center aperture kernels.
 
 Only small star cutouts are converted to native contiguous doubles. FITS images
-are neither copied in full nor reopened. The solver uses the installed SciPy
+are neither copied in full nor reopened. The solver uses the NumPy
 LAPACK SVD through one callback per iteration; the TRF loop and derivatives run
 in C++. Callback failures propagate to the caller.
 """
 import ctypes
+import os
 from functools import lru_cache
 
 import numpy as np
-from scipy.linalg import svd
-from scipy.optimize import OptimizeResult
+from numpy.linalg import svd
 
 from .limbdarkfast_cpp import _library
 
@@ -38,6 +38,17 @@ def prepare():
 
 def _flat(a):
     return np.ascontiguousarray(a, dtype=np.float64).reshape(-1)
+
+
+class OptimizeResult(dict):
+    """Mapping with attribute access for native solver diagnostics."""
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError as exc:
+            raise AttributeError(name) from exc
+
+    __setattr__ = dict.__setitem__
 
 
 def fit_gaussian(x, y, data, initial, bounds, method='2-point'):
@@ -79,6 +90,31 @@ def fit_gaussian(x, y, data, initial, bounds, method='2-point'):
 
 
 def aperture_grid(data, xc, yc, radii, inner, outer, *, center=False,
+                  ptol=99., sigma=3., max_iters=3):
+    """Optionally delegate interior sums while preserving native sky statistics."""
+    backend = os.environ.get("EXOTIC_APERTURE_BACKEND", "native")
+    kwargs = dict(center=center, ptol=ptol, sigma=sigma, max_iters=max_iters)
+    if backend == "native":
+        return _native_grid(data, xc, yc, radii, inner, outer, **kwargs)
+    from exotic_accel import apertures
+
+    r = np.asarray(radii, dtype=float).reshape(-1)
+    if r.size and np.isfinite([xc, yc, *r]).all() and 0 < r.min() and r.max() <= 128:
+        margin = int(np.ceil(r.max())) + 1
+        x, y = round(xc), round(yc)
+        if margin <= x < data.shape[1]-margin and margin <= y < data.shape[0]-margin:
+            cut = data[y-margin:y+margin+1, x-margin:x+margin+1]
+            if np.isfinite(cut).all():
+                # NaN radii request only sky estimates from the native kernel.
+                _, sky = _native_grid(data, xc, yc, np.full_like(r, np.nan),
+                                      inner, outer, **kwargs)
+                xy = [[[xc-x+margin, yc-y+margin]]]
+                values, _ = apertures(cut[None], xy, r, backend=backend, center=center)
+                return np.column_stack((values[0, 0], values[0, 0, :, 1] > 0)), sky
+    return _native_grid(data, xc, yc, radii, inner, outer, **kwargs)
+
+
+def _native_grid(data, xc, yc, radii, inner, outer, *, center=False,
                   ptol=99., sigma=3., max_iters=3):
     """Return raw sums/areas/intersection flags and sky median/scatter/area.
 
